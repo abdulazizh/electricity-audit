@@ -46,7 +46,8 @@ import {
   Receipt,
   Printer,
   RefreshCw,
-  FolderOpen
+  FolderOpen,
+  KeyRound
 } from 'lucide-react'
 
 interface Stats {
@@ -248,6 +249,9 @@ export default function Home() {
   const [success, setSuccess] = useState<string | null>(null)
   const [activeTab, setActiveTab] = useState('import')
 
+  // كلمة مرور اختيارية لملفات Access المشفرة (تُرسل مع كل عمليات الاستيراد والمعاينة)
+  const [importPassword, setImportPassword] = useState('')
+
   // MDB Preview state
   const [mdbPreview, setMdbPreview] = useState<MDBPreview | null>(null)
   const [previewing, setPreviewing] = useState(false)
@@ -337,6 +341,7 @@ export default function Home() {
       const formData = new FormData()
       appendFileToForm(formData, file)
       formData.append('tableType', tableType)
+      if (importPassword) formData.append('password', importPassword)
 
       const res = await fetch('/api/import', { method: 'POST', body: formData })
 
@@ -364,7 +369,7 @@ export default function Home() {
       setUploading(false)
       setUploadingType(null)
     }
-  }, [loadStats])
+  }, [loadStats, importPassword])
 
   // فتح ملف مباشرة من القرص عبر نافذة النظام (نسخة سطح المكتب فقط)
   const handleNativeOpen = useCallback(async (tableType: string, extensions: string[]) => {
@@ -412,6 +417,7 @@ export default function Home() {
     try {
       const formData = new FormData()
       appendFileToForm(formData, file)
+      if (importPassword) formData.append('password', importPassword)
 
       const res = await fetch('/api/preview-mdb', { method: 'POST', body: formData })
       const data = await res.json()
@@ -426,7 +432,7 @@ export default function Home() {
     } finally {
       setPreviewing(false)
     }
-  }, [])
+  }, [importPassword])
 
   // Import from previewed MDB
   const handleMDBImport = useCallback(async () => {
@@ -441,6 +447,7 @@ export default function Home() {
       const formData = new FormData()
       appendFileToForm(formData, selectedFile)
       formData.append('tableType', 'all')
+      if (importPassword) formData.append('password', importPassword)
 
       const res = await fetch('/api/import', { method: 'POST', body: formData })
       const data = await res.json()
@@ -459,7 +466,7 @@ export default function Home() {
       setUploading(false)
       setUploadingType(null)
     }
-  }, [selectedFile, loadStats])
+  }, [selectedFile, loadStats, importPassword])
 
   const handleMDBFileChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
@@ -886,6 +893,20 @@ export default function Home() {
             </div>
 
             {/* Upload Section */}
+            <div className="space-y-6">
+              {/* كلمة مرور ملفات Access المشفرة (اختيارية) */}
+              <div className="flex items-center gap-3 p-3 bg-slate-50 rounded-lg border border-slate-200">
+                <KeyRound className="h-4 w-4 text-slate-400 shrink-0" />
+                <Input
+                  type="password"
+                  dir="ltr"
+                  value={importPassword}
+                  onChange={(e) => setImportPassword(e.target.value)}
+                  placeholder="كلمة مرور ملف Access المشفّر — اختيارية (اتركها فارغة للملفات العادية)"
+                  className="h-9"
+                  autoComplete="new-password"
+                />
+              </div>
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
               {/* Upload Individual Tables */}
               <Card className="shadow-sm">
@@ -1086,6 +1107,7 @@ export default function Home() {
                   </div>
                 </CardContent>
               </Card>
+              </div>
             </div>
 
             {/* Audit Section */}

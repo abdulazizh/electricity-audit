@@ -17,9 +17,23 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, error: 'الملف يجب أن يكون من نوع .mdb أو .accdb' }, { status: 400 });
     }
 
+    // كلمة مرور اختيارية لملفات Access المشفرة
+    const password = (formData.get('password') as string | null)?.trim() || undefined;
+
     const buffer = resolved.buffer;
 
-    const mdbReader = new MDBReader(buffer);
+    let mdbReader: MDBReader;
+    try {
+      mdbReader = new MDBReader(buffer, password ? { password } : undefined);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      return NextResponse.json({
+        success: false,
+        error: password
+          ? `تعذّر فتح قاعدة البيانات بكلمة المرور المدخلة — تأكد من صحتها. (${msg})`
+          : `تعذّر فتح قاعدة البيانات — إن كانت محمية بكلمة مرور فاكتبها في حقل «كلمة المرور» ثم أعد المحاولة. (${msg})`
+      }, { status: 400 });
+    }
     const tableNames = mdbReader.getTableNames();
 
     const tables: { name: string; rowCount: number; columns: string[] }[] = [];

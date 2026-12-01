@@ -52,3 +52,6 @@ Caddyfile
 # Desktop app (Electron)
 release/
 resources-template/
+
+# قواعد بيانات الاختبار المحلية
+prisma/db/
