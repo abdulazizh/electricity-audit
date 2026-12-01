@@ -1,6 +1,28 @@
-# 🚀 Welcome to Z.ai Code Scaffold
+# نظام تدقيق قراءات الكهرباء
+
+نظام تدقيق ومتابعة قراءات عدادات الكهرباء — يعمل كتطبيق ويب وكذلك كتطبيق سطح مكتب لويندوز.
+
+## 🖥️ نسخة سطح المكتب (Windows)
+
+يتوفر التطبيق كبرنامج سطح مكتب مستقل (Electron) لا يحتاج متصفحًا ولا إنترنت:
+
+```bash
+bun install
+bun run desktop:dist     # إنتاج المثبّت والنسخة المحمولة في release/
+```
+
+أو البناء تلقائيًا عبر GitHub Actions (سير العمل "Build Desktop App (Windows)").
+
+التفاصيل الكاملة في [README-DESKTOP.md](./README-DESKTOP.md) — وطريقة التحويل في [CHANGES-DESKTOP.md](./CHANGES-DESKTOP.md).
+
+## 🌐 نسخة الويب
 
 A modern, production-ready web application scaffold powered by cutting-edge technologies, designed to accelerate your development with [Z.ai](https://chat.z.ai)'s AI-powered coding assistance.
+
+```bash
+bun install
+bun run build && bun run start
+```
 
 ## ✨ Technology Stack
 

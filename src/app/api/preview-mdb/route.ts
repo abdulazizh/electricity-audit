@@ -1,24 +1,39 @@
 import { NextRequest, NextResponse } from 'next/server';
 import MDBReader from 'mdb-reader';
+import { resolveFormFile } from '@/lib/file-input';
 
 export async function POST(request: NextRequest) {
   try {
     const formData = await request.formData();
-    const file = formData.get('file') as File;
 
-    if (!file) {
+    // الملف: إما مرفوع (upload) أو مسار مباشر من القرص (نسخة سطح المكتب)
+    const resolved = await resolveFormFile(formData);
+    if (!resolved) {
       return NextResponse.json({ success: false, error: 'لم يتم رفع أي ملف' }, { status: 400 });
     }
 
-    const fileName = file.name.toLowerCase();
+    const fileName = resolved.name.toLowerCase();
     if (!fileName.endsWith('.mdb') && !fileName.endsWith('.accdb')) {
       return NextResponse.json({ success: false, error: 'الملف يجب أن يكون من نوع .mdb أو .accdb' }, { status: 400 });
     }
 
-    const bytes = await file.arrayBuffer();
-    const buffer = Buffer.from(bytes);
+    // كلمة مرور اختيارية لملفات Access المشفرة
+    const password = (formData.get('password') as string | null)?.trim() || undefined;
 
-    const mdbReader = new MDBReader(buffer);
+    const buffer = resolved.buffer;
+
+    let mdbReader: MDBReader;
+    try {
+      mdbReader = new MDBReader(buffer, password ? { password } : undefined);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      return NextResponse.json({
+        success: false,
+        error: password
+          ? `تعذّر فتح قاعدة البيانات بكلمة المرور المدخلة — تأكد من صحتها. (${msg})`
+          : `تعذّر فتح قاعدة البيانات — إن كانت محمية بكلمة مرور فاكتبها في حقل «كلمة المرور» ثم أعد المحاولة. (${msg})`
+      }, { status: 400 });
+    }
     const tableNames = mdbReader.getTableNames();
 
     const tables: { name: string; rowCount: number; columns: string[]; detectedType: string | null }[] = [];
@@ -46,8 +61,8 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({
       success: true,
-      fileName: file.name,
-      fileSize: file.size,
+      fileName: resolved.name,
+      fileSize: resolved.size,
       tables
     });
 

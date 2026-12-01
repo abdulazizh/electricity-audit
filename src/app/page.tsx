@@ -45,7 +45,9 @@ import {
   FileText,
   Receipt,
   Printer,
-  RefreshCw
+  RefreshCw,
+  FolderOpen,
+  KeyRound
 } from 'lucide-react'
 
 interface Stats {
@@ -210,6 +212,34 @@ interface MDBPreview {
   tables: MDBTable[]
 }
 
+/* ---------- دعم تطبيق سطح المكتب (Electron) ---------- */
+
+// ملف يمكن أن يكون مرفوعًا من المتصفح (File) أو مفتوحًا من القرص مباشرة (NativeFile)
+type ImportFile = File | { path: string; name: string; size: number }
+
+interface ElectronAPI {
+  isElectron: boolean
+  platform: string
+  openFileDialog: (extensions: string[]) => Promise<{ path: string; name: string; size: number } | null>
+  onMenuOpenFile: (callback: () => void) => () => void
+}
+
+function getElectronAPI(): ElectronAPI | null {
+  if (typeof window === 'undefined') return null
+  const api = (window as unknown as { electronAPI?: ElectronAPI }).electronAPI
+  return api && api.isElectron ? api : null
+}
+
+// إضافة الملف إلى النموذج سواء كان مرفوعًا أو مسارًا مباشرًا على القرص
+function appendFileToForm(formData: FormData, file: ImportFile) {
+  if (file instanceof File) {
+    formData.append('file', file)
+  } else {
+    formData.append('filePath', file.path)
+    formData.append('fileName', file.name)
+  }
+}
+
 export default function Home() {
   const [stats, setStats] = useState<Stats | null>(null)
   const [loading, setLoading] = useState(false)
@@ -219,10 +249,19 @@ export default function Home() {
   const [success, setSuccess] = useState<string | null>(null)
   const [activeTab, setActiveTab] = useState('import')
 
+  // كلمة مرور اختيارية لملفات Access المشفرة (تُرسل مع كل عمليات الاستيراد والمعاينة)
+  const [importPassword, setImportPassword] = useState('')
+
   // MDB Preview state
   const [mdbPreview, setMdbPreview] = useState<MDBPreview | null>(null)
   const [previewing, setPreviewing] = useState(false)
-  const [selectedFile, setSelectedFile] = useState<File | null>(null)
+  const [selectedFile, setSelectedFile] = useState<ImportFile | null>(null)
+
+  // هل نعمل داخل تطبيق سطح المكتب (Electron)؟
+  const [isElectron, setIsElectron] = useState(false)
+  useEffect(() => {
+    setIsElectron(Boolean((window as unknown as { electronAPI?: unknown }).electronAPI))
+  }, [])
 
   // Refs
   const investDbInputRef = useRef<HTMLInputElement>(null)
@@ -287,8 +326,8 @@ export default function Home() {
     }
   }, [])
 
-  // Upload file
-  const handleUpload = useCallback(async (file: File, tableType: string) => {
+  // Upload file (من المتصفح) أو استيراده من مسار مباشر على القرص (نسخة سطح المكتب)
+  const handleUpload = useCallback(async (file: ImportFile, tableType: string) => {
     if (!file) return
 
     setUploading(true)
@@ -296,12 +335,13 @@ export default function Home() {
     setError(null)
     setSuccess(null)
 
-    console.log('رفع ملف:', file.name, 'الحجم:', file.size, 'النوع:', tableType)
+    console.log('استيراد ملف:', file.name, 'الحجم:', file.size, 'النوع:', tableType)
 
     try {
       const formData = new FormData()
-      formData.append('file', file)
+      appendFileToForm(formData, file)
       formData.append('tableType', tableType)
+      if (importPassword) formData.append('password', importPassword)
 
       const res = await fetch('/api/import', { method: 'POST', body: formData })
 
@@ -329,7 +369,31 @@ export default function Home() {
       setUploading(false)
       setUploadingType(null)
     }
-  }, [loadStats])
+  }, [loadStats, importPassword])
+
+  // فتح ملف مباشرة من القرص عبر نافذة النظام (نسخة سطح المكتب فقط)
+  const handleNativeOpen = useCallback(async (tableType: string, extensions: string[]) => {
+    const api = getElectronAPI()
+    if (!api) return
+    try {
+      const result = await api.openFileDialog(extensions)
+      if (!result) return
+      await handleUpload(result, tableType)
+    } catch (e) {
+      console.error('Native open error:', e)
+      setError('تعذر فتح الملف من القرص: ' + (e instanceof Error ? e.message : ''))
+    }
+  }, [handleUpload])
+
+  // استقبال أمر "فتح ملف" من قائمة ملف (Ctrl+O) في نسخة سطح المكتب
+  useEffect(() => {
+    const api = getElectronAPI()
+    if (!api) return
+    const unsubscribe = api.onMenuOpenFile(() => {
+      handleNativeOpen('all', ['mdb', 'accdb', 'xlsx', 'xls'])
+    })
+    return unsubscribe
+  }, [handleNativeOpen])
 
   const handleFileChange = useCallback((e: React.ChangeEvent<HTMLInputElement>, tableType: string) => {
     const file = e.target.files?.[0]
@@ -343,8 +407,8 @@ export default function Home() {
     ref.current?.click()
   }, [])
 
-  // Preview MDB file
-  const handleMDBPreview = useCallback(async (file: File) => {
+  // Preview MDB file (مرفوع أو من القرص)
+  const handleMDBPreview = useCallback(async (file: ImportFile) => {
     setPreviewing(true)
     setError(null)
     setMdbPreview(null)
@@ -352,7 +416,8 @@ export default function Home() {
 
     try {
       const formData = new FormData()
-      formData.append('file', file)
+      appendFileToForm(formData, file)
+      if (importPassword) formData.append('password', importPassword)
 
       const res = await fetch('/api/preview-mdb', { method: 'POST', body: formData })
       const data = await res.json()
@@ -367,7 +432,7 @@ export default function Home() {
     } finally {
       setPreviewing(false)
     }
-  }, [])
+  }, [importPassword])
 
   // Import from previewed MDB
   const handleMDBImport = useCallback(async () => {
@@ -380,8 +445,9 @@ export default function Home() {
 
     try {
       const formData = new FormData()
-      formData.append('file', selectedFile)
+      appendFileToForm(formData, selectedFile)
       formData.append('tableType', 'all')
+      if (importPassword) formData.append('password', importPassword)
 
       const res = await fetch('/api/import', { method: 'POST', body: formData })
       const data = await res.json()
@@ -400,7 +466,7 @@ export default function Home() {
       setUploading(false)
       setUploadingType(null)
     }
-  }, [selectedFile, loadStats])
+  }, [selectedFile, loadStats, importPassword])
 
   const handleMDBFileChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
@@ -827,6 +893,20 @@ export default function Home() {
             </div>
 
             {/* Upload Section */}
+            <div className="space-y-6">
+              {/* كلمة مرور ملفات Access المشفرة (اختيارية) */}
+              <div className="flex items-center gap-3 p-3 bg-slate-50 rounded-lg border border-slate-200">
+                <KeyRound className="h-4 w-4 text-slate-400 shrink-0" />
+                <Input
+                  type="password"
+                  dir="ltr"
+                  value={importPassword}
+                  onChange={(e) => setImportPassword(e.target.value)}
+                  placeholder="كلمة مرور ملف Access المشفّر — اختيارية (اتركها فارغة للملفات العادية)"
+                  className="h-9"
+                  autoComplete="new-password"
+                />
+              </div>
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
               {/* Upload Individual Tables */}
               <Card className="shadow-sm">
@@ -845,9 +925,16 @@ export default function Home() {
                         <Database className="h-5 w-5 text-blue-600" />
                         <span className="font-medium text-blue-700">المشتركين</span>
                       </div>
-                      <Button size="sm" className="bg-blue-600 hover:bg-blue-700" disabled={uploading} onClick={() => triggerFileInput(masterInputRef)}>
-                        {uploadingType === 'master' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
-                      </Button>
+                      <div className="flex gap-1">
+                        <Button size="sm" className="bg-blue-600 hover:bg-blue-700" disabled={uploading} onClick={() => triggerFileInput(masterInputRef)}>
+                          {uploadingType === 'master' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
+                        </Button>
+                        {isElectron && (
+                          <Button size="sm" variant="outline" disabled={uploading} title="فتح من القرص" onClick={() => handleNativeOpen('master', ['mdb', 'accdb', 'xlsx', 'xls', 'csv'])}>
+                            <FolderOpen className="h-4 w-4" />
+                          </Button>
+                        )}
+                      </div>
                     </div>
 
                     {/* Input */}
@@ -856,9 +943,16 @@ export default function Home() {
                         <FileSpreadsheet className="h-5 w-5 text-amber-600" />
                         <span className="font-medium text-amber-700">القراءات</span>
                       </div>
-                      <Button size="sm" className="bg-amber-600 hover:bg-amber-700" disabled={uploading} onClick={() => triggerFileInput(inputFileRef)}>
-                        {uploadingType === 'input' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
-                      </Button>
+                      <div className="flex gap-1">
+                        <Button size="sm" className="bg-amber-600 hover:bg-amber-700" disabled={uploading} onClick={() => triggerFileInput(inputFileRef)}>
+                          {uploadingType === 'input' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
+                        </Button>
+                        {isElectron && (
+                          <Button size="sm" variant="outline" disabled={uploading} title="فتح من القرص" onClick={() => handleNativeOpen('input', ['mdb', 'accdb', 'xlsx', 'xls', 'csv'])}>
+                            <FolderOpen className="h-4 w-4" />
+                          </Button>
+                        )}
+                      </div>
                     </div>
 
                     {/* Cobill */}
@@ -867,9 +961,16 @@ export default function Home() {
                         <Receipt className="h-5 w-5 text-green-600" />
                         <span className="font-medium text-green-700">الفواتير</span>
                       </div>
-                      <Button size="sm" className="bg-green-600 hover:bg-green-700" disabled={uploading} onClick={() => triggerFileInput(cobillInputRef)}>
-                        {uploadingType === 'cobill' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
-                      </Button>
+                      <div className="flex gap-1">
+                        <Button size="sm" className="bg-green-600 hover:bg-green-700" disabled={uploading} onClick={() => triggerFileInput(cobillInputRef)}>
+                          {uploadingType === 'cobill' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
+                        </Button>
+                        {isElectron && (
+                          <Button size="sm" variant="outline" disabled={uploading} title="فتح من القرص" onClick={() => handleNativeOpen('cobill', ['mdb', 'accdb', 'xlsx', 'xls', 'csv'])}>
+                            <FolderOpen className="h-4 w-4" />
+                          </Button>
+                        )}
+                      </div>
                     </div>
 
                     {/* Output */}
@@ -878,9 +979,16 @@ export default function Home() {
                         <FileText className="h-5 w-5 text-purple-600" />
                         <span className="font-medium text-purple-700">الخرج</span>
                       </div>
-                      <Button size="sm" className="bg-purple-600 hover:bg-purple-700" disabled={uploading} onClick={() => triggerFileInput(outputInputRef)}>
-                        {uploadingType === 'output' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
-                      </Button>
+                      <div className="flex gap-1">
+                        <Button size="sm" className="bg-purple-600 hover:bg-purple-700" disabled={uploading} onClick={() => triggerFileInput(outputInputRef)}>
+                          {uploadingType === 'output' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
+                        </Button>
+                        {isElectron && (
+                          <Button size="sm" variant="outline" disabled={uploading} title="فتح من القرص" onClick={() => handleNativeOpen('output', ['mdb', 'accdb', 'xlsx', 'xls', 'csv'])}>
+                            <FolderOpen className="h-4 w-4" />
+                          </Button>
+                        )}
+                      </div>
                     </div>
 
                     {/* CustType */}
@@ -889,9 +997,16 @@ export default function Home() {
                         <Users className="h-5 w-5 text-pink-600" />
                         <span className="font-medium text-pink-700">أنواع المشتركين</span>
                       </div>
-                      <Button size="sm" className="bg-pink-600 hover:bg-pink-700" disabled={uploading} onClick={() => triggerFileInput(custtypeInputRef)}>
-                        {uploadingType === 'custtype' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
-                      </Button>
+                      <div className="flex gap-1">
+                        <Button size="sm" className="bg-pink-600 hover:bg-pink-700" disabled={uploading} onClick={() => triggerFileInput(custtypeInputRef)}>
+                          {uploadingType === 'custtype' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
+                        </Button>
+                        {isElectron && (
+                          <Button size="sm" variant="outline" disabled={uploading} title="فتح من القرص" onClick={() => handleNativeOpen('custtype', ['mdb', 'accdb', 'xlsx', 'xls', 'csv'])}>
+                            <FolderOpen className="h-4 w-4" />
+                          </Button>
+                        )}
+                      </div>
                     </div>
 
                     {/* CodeRem */}
@@ -900,9 +1015,16 @@ export default function Home() {
                         <FileArchive className="h-5 w-5 text-indigo-600" />
                         <span className="font-medium text-indigo-700">رموز الأسباب</span>
                       </div>
-                      <Button size="sm" className="bg-indigo-600 hover:bg-indigo-700" disabled={uploading} onClick={() => triggerFileInput(codremInputRef)}>
-                        {uploadingType === 'codrem' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
-                      </Button>
+                      <div className="flex gap-1">
+                        <Button size="sm" className="bg-indigo-600 hover:bg-indigo-700" disabled={uploading} onClick={() => triggerFileInput(codremInputRef)}>
+                          {uploadingType === 'codrem' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
+                        </Button>
+                        {isElectron && (
+                          <Button size="sm" variant="outline" disabled={uploading} title="فتح من القرص" onClick={() => handleNativeOpen('codrem', ['mdb', 'accdb', 'xlsx', 'xls', 'csv'])}>
+                            <FolderOpen className="h-4 w-4" />
+                          </Button>
+                        )}
+                      </div>
                     </div>
                   </div>
                 </CardContent>
@@ -928,14 +1050,27 @@ export default function Home() {
                       <p className="text-xs text-blue-600">master, cobill, output, custtype, codrem</p>
                       <p className="text-xs text-slate-500">البيانات الأساسية (بدون القراءات)</p>
                     </div>
-                    <Button
-                      className="bg-blue-600 hover:bg-blue-700"
-                      disabled={uploading}
-                      onClick={() => triggerFileInput(investDbInputRef)}
-                    >
-                      {uploadingType === 'all' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
-                      <span className="ms-2">رفع</span>
-                    </Button>
+                    <div className="flex gap-2">
+                      <Button
+                        className="bg-blue-600 hover:bg-blue-700"
+                        disabled={uploading}
+                        onClick={() => triggerFileInput(investDbInputRef)}
+                      >
+                        {uploadingType === 'all' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
+                        <span className="ms-2">رفع</span>
+                      </Button>
+                      {isElectron && (
+                        <Button
+                          variant="outline"
+                          disabled={uploading}
+                          title="فتح من القرص (نافذة النظام)"
+                          onClick={() => handleNativeOpen('all', ['mdb', 'accdb', 'xlsx', 'xls'])}
+                        >
+                          <FolderOpen className="h-4 w-4" />
+                          <span className="ms-2">فتح</span>
+                        </Button>
+                      )}
+                    </div>
                   </div>
 
                   {/* inputz_db.mdb */}
@@ -948,17 +1083,31 @@ export default function Home() {
                       <p className="text-xs text-amber-600">جدول input فقط</p>
                       <p className="text-xs text-slate-500">قراءات العدادات الجديدة</p>
                     </div>
-                    <Button
-                      className="bg-amber-600 hover:bg-amber-700"
-                      disabled={uploading}
-                      onClick={() => triggerFileInput(inputFileRef)}
-                    >
-                      {uploadingType === 'input' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
-                      <span className="ms-2">رفع</span>
-                    </Button>
+                    <div className="flex gap-2">
+                      <Button
+                        className="bg-amber-600 hover:bg-amber-700"
+                        disabled={uploading}
+                        onClick={() => triggerFileInput(inputFileRef)}
+                      >
+                        {uploadingType === 'input' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
+                        <span className="ms-2">رفع</span>
+                      </Button>
+                      {isElectron && (
+                        <Button
+                          variant="outline"
+                          disabled={uploading}
+                          title="فتح من القرص (نافذة النظام)"
+                          onClick={() => handleNativeOpen('input', ['mdb', 'accdb', 'xlsx', 'xls', 'csv'])}
+                        >
+                          <FolderOpen className="h-4 w-4" />
+                          <span className="ms-2">فتح</span>
+                        </Button>
+                      )}
+                    </div>
                   </div>
                 </CardContent>
               </Card>
+              </div>
             </div>
 
             {/* Audit Section */}

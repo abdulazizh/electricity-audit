@@ -4,13 +4,10 @@ node_modules/
 # Build
 .next/
 
-<<<<<<< HEAD
-=======
 # Database
 db/*.db
 db/*.db-journal
 
->>>>>>> 1026bf9d709369dfd076dfe8f3616257c784758b
 # Uploads
 upload/
 uploads/
@@ -18,16 +15,14 @@ uploads/
 # Logs
 *.log
 dev.log
+server.log
 
 # Download
 download/
 
-<<<<<<< HEAD
-=======
 # Environment
 .env
 
->>>>>>> 1026bf9d709369dfd076dfe8f3616257c784758b
 # IDE
 .idea/
 .vscode/
@@ -53,3 +48,10 @@ mini-services/
 generate-test-data.ts
 Caddyfile
 .dockerignore
+
+# Desktop app (Electron)
+release/
+resources-template/
+
+# قواعد بيانات الاختبار المحلية
+prisma/db/

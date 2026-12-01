@@ -14,12 +14,12 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "نظام تدقيق قراءات الكهرباء",
+  title: "تدقيق الكهرباء",
   description: "نظام تدقيق ومتابعة قراءات عدادات الكهرباء",
   keywords: ["تدقيق", "كهرباء", "قراءات", "عدادات"],
   authors: [{ name: "نظام التدقيق" }],
   icons: {
-    icon: "https://z-cdn.chatglm.cn/z-ai/static/logo.svg",
+    icon: "/icon.png",
   },
 };
 
