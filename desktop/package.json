@@ -1,0 +1,9 @@
+{
+  "name": "electricity-audit-desktop",
+  "productName": "تدقيق الكهرباء",
+  "version": "1.0.0",
+  "private": true,
+  "description": "نظام تدقيق ومتابعة قراءات عدادات الكهرباء",
+  "author": "abdulazizh",
+  "main": "main.cjs"
+}

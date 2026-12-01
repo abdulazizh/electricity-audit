@@ -1,0 +1,62 @@
+import { NextRequest, NextResponse } from 'next/server';
+import MDBReader from 'mdb-reader';
+import { resolveFormFile } from '@/lib/file-input';
+
+export async function POST(request: NextRequest) {
+  try {
+    const formData = await request.formData();
+
+    // الملف: إما مرفوع (upload) أو مسار مباشر من القرص (نسخة سطح المكتب)
+    const resolved = await resolveFormFile(formData);
+    if (!resolved) {
+      return NextResponse.json({ success: false, error: 'لم يتم رفع أي ملف' }, { status: 400 });
+    }
+
+    const fileName = resolved.name.toLowerCase();
+    if (!fileName.endsWith('.mdb') && !fileName.endsWith('.accdb')) {
+      return NextResponse.json({ success: false, error: 'الملف يجب أن يكون من نوع .mdb أو .accdb' }, { status: 400 });
+    }
+
+    const buffer = resolved.buffer;
+
+    const mdbReader = new MDBReader(buffer);
+    const tableNames = mdbReader.getTableNames();
+
+    const tables: { name: string; rowCount: number; columns: string[] }[] = [];
+
+    for (const tableName of tableNames) {
+      try {
+        const table = mdbReader.getTable(tableName);
+        const data = table.getData() as Record<string, unknown>[];
+        const columns = data.length > 0 ? Object.keys(data[0]) : [];
+
+        tables.push({
+          name: tableName,
+          rowCount: data.length,
+          columns: columns.slice(0, 10)
+        });
+      } catch (e) {
+        tables.push({
+          name: tableName,
+          rowCount: 0,
+          columns: []
+        });
+      }
+    }
+
+    return NextResponse.json({
+      success: true,
+      fileName: resolved.name,
+      fileSize: resolved.size,
+      totalTables: tables.length,
+      tables
+    });
+
+  } catch (error) {
+    console.error('خطأ في قراءة الملف:', error);
+    return NextResponse.json({
+      success: false,
+      error: 'حدث خطأ أثناء قراءة الملف: ' + (error instanceof Error ? error.message : 'خطأ غير معروف')
+    }, { status: 500 });
+  }
+}
