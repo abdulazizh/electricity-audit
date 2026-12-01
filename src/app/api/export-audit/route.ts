@@ -7,9 +7,17 @@ export async function GET(request: NextRequest) {
     const { searchParams } = new URL(request.url);
     const statusCode = searchParams.get('statusCode');
     const enterName = searchParams.get('enterName');
+    const decision = searchParams.get('decision');
 
     const where: Record<string, unknown> = {};
-    if (statusCode) where.statusCode = parseInt(statusCode);
+    if (decision === 'correct' || statusCode === 'correct') {
+      where.verified = true;
+      if (decision === 'correct') where.manuallyVerified = true;
+    } else if (decision === 'incorrect' || statusCode === 'incorrect') {
+      where.verified = false;
+      if (decision === 'incorrect') where.manuallyVerified = true;
+    } else if (decision === 'undecided' || statusCode === 'undecided') where.verified = null;
+    else if (statusCode && statusCode !== 'all') where.statusCode = parseInt(statusCode);
     if (enterName) where.enterName = enterName;
 
     const records = await prisma.auditRecord.findMany({
@@ -37,7 +45,11 @@ export async function GET(request: NextRequest) {
       'نوع المشترك': r.custType || '',
       'الموظف': r.enterName || '',
       'الحالة': r.statusDesc,
-      'رمز الحالة': r.statusCode
+      'رمز الحالة': r.statusCode,
+      'التحقق': r.verified === true ? 'صحيحة (تثبيت)' : r.verified === false ? 'خاطئة (حذف)' : 'لم يتم التحقق',
+      'تحقق يدوي': r.manuallyVerified ? 'نعم' : 'لا',
+      'مكرر': r.isDuplicate ? 'نعم' : 'لا',
+      'ملاحظة التحقيق': r.notes || ''
     }));
 
     const workbook = xlsx.utils.book_new();

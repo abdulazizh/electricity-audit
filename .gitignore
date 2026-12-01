@@ -1,6 +1,9 @@
 # Dependencies
 node_modules/
 
+# npm lockfile (المشروع يستخدم bun)
+package-lock.json
+
 # Build
 .next/
 

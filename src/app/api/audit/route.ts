@@ -101,7 +101,8 @@ function determineStatus(
   prevDate: string | null,
   diff: number | null,
   days: number | null,
-  dailyRate: number | null
+  dailyRate: number | null,
+  isDuplicate: boolean
 ): { code: number; desc: string; isAccepted: boolean; needsReview: boolean; adjustedDiff: number | null; adjustedDailyRate: number | null } {
   
   let adjustedDiff = diff;
@@ -114,9 +115,25 @@ function determineStatus(
   if (currentRead === null || currentRead === undefined) return { code: 1, ...AUDIT_STATUS[1], adjustedDiff, adjustedDailyRate };
   if (prevRead === null || prevRead === undefined) return { code: 0, ...AUDIT_STATUS[0], adjustedDiff, adjustedDailyRate };
   if (!prevDate) return { code: 12, ...AUDIT_STATUS[12], adjustedDiff, adjustedDailyRate };
+
+  // تكرار لنفس الحساب بنفس القراءة ونفس التاريخ
+  if (isDuplicate) return { code: 11, ...AUDIT_STATUS[11], adjustedDiff, adjustedDailyRate };
   
   // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-  // 2. التحقق من التواريخ
+  // 2. أي فرق سالب يُعتبر «دورة» ويأخذ الأولوية على باقي التصنيفات
+  // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  if (diff !== null && diff < 0) {
+    // الدورة: إضافة 99999 للفرق
+    adjustedDiff = diff + 99999;
+    // إعادة حساب المعدل اليومي بالفرق المعدل
+    if (days !== null && days > 0) {
+      adjustedDailyRate = adjustedDiff / days;
+    }
+    return { code: 8, ...AUDIT_STATUS[8], adjustedDiff, adjustedDailyRate };
+  }
+
+  // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  // 3. التحقق من التواريخ
   // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
   const daysCalc = calculateDays(prevDate, currentDate);
   // إذا كان الأيام سالب، يعني تاريخ الحالية أقل من السابقة
@@ -126,20 +143,6 @@ function determineStatus(
   // تساوي القراءات وتاريخها
   if (currentRead === prevRead && daysCalc === 0) {
     return { code: 11, ...AUDIT_STATUS[11], adjustedDiff, adjustedDailyRate };
-  }
-  
-  // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-  // 3. التحقق من الدورة في العداد
-  // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-  let isCycle = false;
-  if (diff !== null && diff < 0) {
-    // الدورة: إضافة 99999 للفرق
-    adjustedDiff = diff + 99999;
-    isCycle = true;
-    // إعادة حساب المعدل اليومي بالفرق المعدل
-    if (days !== null && days > 0) {
-      adjustedDailyRate = adjustedDiff / days;
-    }
   }
   
   // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -157,14 +160,7 @@ function determineStatus(
   }
   
   // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-  // 6. إذا كانت دورة بدون عالي/عالي مرفوض
-  // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-  if (isCycle) {
-    return { code: 8, ...AUDIT_STATUS[8], adjustedDiff, adjustedDailyRate };
-  }
-  
-  // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-  // 7. لا يوجد أي مشكلة - مقبول
+  // 6. لا يوجد أي مشكلة - مقبول
   // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
   return { code: 0, ...AUDIT_STATUS[0], adjustedDiff, adjustedDailyRate };
 }
@@ -181,6 +177,14 @@ export async function POST() {
     const masterMap = new Map(masters.map(m => [m.accountNo, m]));
     const outputMap = new Map(outputs.map(o => [o.accountNo, o]));
     const custTypeMap = new Map(custTypes.map(c => [c.code, c.desc]));
+
+    // كشف التكرار: نفس رقم الحساب + نفس القراءة + نفس التاريخ
+    const duplicateCounter = new Map<string, number>();
+    for (const input of inputs) {
+      if (input.read === null || input.read === undefined) continue;
+      const key = `${input.accountNo}|${input.read}|${formatExcelDate(input.readDate) ?? ''}`;
+      duplicateCounter.set(key, (duplicateCounter.get(key) ?? 0) + 1);
+    }
 
     let auditCount = 0;
     const auditRecords: Array<{
@@ -206,6 +210,10 @@ export async function POST() {
       statusDesc: string;
       isAccepted: boolean;
       needsReview: boolean;
+      verified: boolean | null;
+      manuallyVerified: boolean;
+      isDuplicate: boolean;
+      notes: string | null;
     }> = [];
 
     for (const input of inputs) {
@@ -229,11 +237,22 @@ export async function POST() {
       // معدلات الاستهلاك الثلاثة السابقة
       const { rate1, rate2, rate3 } = calculateConsumptionRates(master);
       
-      // صنف المشترك
-      const custCode = input.custCode ?? master?.custCode ?? null;
+      // صنف المشترك (من ملف القراءات؛ جدول Master لا يحتوي حقل custCode)
+      const custCode = input.custCode ?? null;
 
-      const status = determineStatus(currentRead, currentDate, prevRead, prevDate, diff, days, dailyRate);
-      
+      const duplicateKey = `${input.accountNo}|${currentRead}|${currentDate ?? ''}`;
+      const isDuplicate = currentRead !== null && (duplicateCounter.get(duplicateKey) ?? 0) > 1;
+
+      const status = determineStatus(currentRead, currentDate, prevRead, prevDate, diff, days, dailyRate, isDuplicate);
+
+      // حالة التحقق الافتراضية:
+      // - المقبول (0) ⇒ صحيحة تلقائيًا
+      // - عالي مرفوض (6) ⇒ خاطئة تلقائيًا
+      // - بقية السجلات التي تحتاج مراجعة ⇒ null (محايد) حتى يختار المستخدم ✓ أو ✗
+      const defaultVerified = status.code === 0
+        ? true
+        : (status.code === 6 ? false : null);
+
       // استخدام القيم المعدلة من التدقيق
       const adjustedDiff = status.adjustedDiff;
       const adjustedDailyRate = status.adjustedDailyRate;
@@ -261,6 +280,10 @@ export async function POST() {
         statusDesc: status.desc,
         isAccepted: status.isAccepted,
         needsReview: status.needsReview,
+        verified: defaultVerified,
+        manuallyVerified: false,
+        isDuplicate,
+        notes: null,
       });
 
       if (auditRecords.length >= 100) {
@@ -282,6 +305,13 @@ export async function POST() {
       high: await prisma.auditRecord.count({ where: { statusCode: 7 } }),
       highRejected: await prisma.auditRecord.count({ where: { statusCode: 6 } }),
       cycle: await prisma.auditRecord.count({ where: { statusCode: 8 } }),
+      correct: await prisma.auditRecord.count({ where: { verified: true } }),
+      incorrect: await prisma.auditRecord.count({ where: { verified: false } }),
+      undecided: await prisma.auditRecord.count({ where: { verified: null } }),
+      verifiedCorrect: await prisma.auditRecord.count({ where: { verified: true, manuallyVerified: true, needsReview: true } }),
+      verifiedIncorrect: await prisma.auditRecord.count({ where: { verified: false, manuallyVerified: true, needsReview: true } }),
+      pending: await prisma.auditRecord.count({ where: { verified: null, needsReview: true } }),
+      duplicates: await prisma.auditRecord.count({ where: { isDuplicate: true } }),
     };
 
     return NextResponse.json({
@@ -299,6 +329,57 @@ export async function POST() {
   }
 }
 
+// تحديث قرار المستخدم (صحيح/خاطئ) وملاحظة التحقيق
+export async function PATCH(request: NextRequest) {
+  try {
+    const body = await request.json();
+    const id = body?.id;
+
+    if (typeof id !== 'string' || !id) {
+      return NextResponse.json({ success: false, error: 'معرّف السجل مطلوب' }, { status: 400 });
+    }
+
+    const record = await prisma.auditRecord.findUnique({ where: { id } });
+    if (!record) {
+      return NextResponse.json({ success: false, error: 'السجل غير موجود' }, { status: 404 });
+    }
+
+    const data: { verified?: boolean | null; manuallyVerified?: boolean; notes?: string | null } = {};
+
+    if (Object.prototype.hasOwnProperty.call(body, 'verified')) {
+      if (body.verified !== null && typeof body.verified !== 'boolean') {
+        return NextResponse.json({ success: false, error: 'قيمة التحقق غير صحيحة' }, { status: 400 });
+      }
+      data.verified = body.verified;
+      // التحقق اليدوي يُسجَّل فقط عند اختيار صحيحة/خاطئة
+      data.manuallyVerified = body.verified !== null;
+    }
+
+    // إمكانية إرجاع السجل إلى الحالة التلقائية (قرار محسوب دون تحقق يدوي)
+    if (Object.prototype.hasOwnProperty.call(body, 'manuallyVerified')) {
+      if (typeof body.manuallyVerified !== 'boolean') {
+        return NextResponse.json({ success: false, error: 'قيمة التحقق اليدوي غير صحيحة' }, { status: 400 });
+      }
+      data.manuallyVerified = data.verified === null ? false : body.manuallyVerified;
+    }
+
+    if (Object.prototype.hasOwnProperty.call(body, 'notes')) {
+      if (body.notes !== null && typeof body.notes !== 'string') {
+        return NextResponse.json({ success: false, error: 'قيمة الملاحظة غير صحيحة' }, { status: 400 });
+      }
+      // حقل التحقيق متاح فقط للقراءات التي تحتاج مراجعة
+      data.notes = record.needsReview ? (body.notes?.trim() || null) : null;
+    }
+
+    const updated = await prisma.auditRecord.update({ where: { id }, data });
+
+    return NextResponse.json({ success: true, record: updated });
+  } catch (error) {
+    console.error('خطأ في تحديث قرار التدقيق:', error);
+    return NextResponse.json({ success: false, error: 'حدث خطأ أثناء الحفظ' }, { status: 500 });
+  }
+}
+
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
@@ -308,12 +389,25 @@ export async function GET(request: NextRequest) {
     const enterName = searchParams.get('enterName');
     const search = searchParams.get('search');
     const sort = searchParams.get('sort') || 'statusCode';
+    const decision = searchParams.get('decision');
 
     const where: Record<string, unknown> = {};
     
     // فلتر الحالة
     if (statusCode === 'needsReview') {
       where.needsReview = true;
+    } else if (statusCode === 'verifiedCorrect' || decision === 'verifiedCorrect') {
+      where.verified = true;
+      where.manuallyVerified = true;
+    } else if (statusCode === 'verifiedIncorrect' || decision === 'verifiedIncorrect') {
+      where.verified = false;
+      where.manuallyVerified = true;
+    } else if (statusCode === 'correct' || decision === 'correct') {
+      where.verified = true;
+    } else if (statusCode === 'incorrect' || decision === 'incorrect') {
+      where.verified = false;
+    } else if (statusCode === 'undecided' || decision === 'undecided') {
+      where.verified = null;
     } else if (statusCode && statusCode !== 'all') {
       const code = parseInt(statusCode);
       if (!isNaN(code)) {
@@ -336,6 +430,10 @@ export async function GET(request: NextRequest) {
     else if (sort === 'prevRead-desc') orderBy = { prevRead: 'desc' };
     else if (sort === 'currentRead') orderBy = { currentRead: 'asc' };
     else if (sort === 'currentRead-desc') orderBy = { currentRead: 'desc' };
+    else if (sort === 'prevDate') orderBy = { prevDate: 'asc' };
+    else if (sort === 'prevDate-desc') orderBy = { prevDate: 'desc' };
+    else if (sort === 'currentDate') orderBy = { currentDate: 'asc' };
+    else if (sort === 'currentDate-desc') orderBy = { currentDate: 'desc' };
     else if (sort === 'dailyRate') orderBy = { dailyRate: 'desc' };
     else if (sort === 'dailyRate-desc') orderBy = { dailyRate: 'asc' };
     else if (sort === 'diff') orderBy = { diff: 'desc' };
@@ -361,9 +459,27 @@ export async function GET(request: NextRequest) {
       _count: true
     });
 
+    // إحصائيات عامة مستقلة عن فلتر الصفحة الحالية
+    const stats = {
+      total: await prisma.auditRecord.count(),
+      accepted: await prisma.auditRecord.count({ where: { statusCode: 0 } }),
+      needsReview: await prisma.auditRecord.count({ where: { needsReview: true } }),
+      high: await prisma.auditRecord.count({ where: { statusCode: 7 } }),
+      highRejected: await prisma.auditRecord.count({ where: { statusCode: 6 } }),
+      cycle: await prisma.auditRecord.count({ where: { statusCode: 8 } }),
+      correct: await prisma.auditRecord.count({ where: { verified: true } }),
+      incorrect: await prisma.auditRecord.count({ where: { verified: false } }),
+      undecided: await prisma.auditRecord.count({ where: { verified: null } }),
+      verifiedCorrect: await prisma.auditRecord.count({ where: { verified: true, manuallyVerified: true, needsReview: true } }),
+      verifiedIncorrect: await prisma.auditRecord.count({ where: { verified: false, manuallyVerified: true, needsReview: true } }),
+      pending: await prisma.auditRecord.count({ where: { verified: null, needsReview: true } }),
+      duplicates: await prisma.auditRecord.count({ where: { isDuplicate: true } }),
+    };
+
     return NextResponse.json({
       success: true,
       records,
+      stats,
       pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
       filters: {
         employees: employees.filter(e => e.enterName).map(e => ({ name: e.enterName, count: e._count })),

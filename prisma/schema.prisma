@@ -34,6 +34,12 @@ model AuditRecord {
   statusDesc     String
   isAccepted     Boolean  @default(false)
   needsReview    Boolean  @default(false)
+  /// حالة التحقق: true = صحيحة (تثبيت)، false = خاطئة (حذف)، null = لم يتم التحقق
+  verified      Boolean?
+  /// هل تم التحقق يدويًا بواسطة المستخدم (تُبنى عليه تقارير التثبيت/الحذف)
+  manuallyVerified Boolean @default(false)
+  /// قراءات مكررة لنفس الحساب (نفس القراءة + نفس التاريخ)
+  isDuplicate    Boolean  @default(false)
   notes          String?
   createdAt      DateTime @default(now())
   updatedAt      DateTime @default(now())

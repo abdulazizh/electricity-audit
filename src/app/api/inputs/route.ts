@@ -8,6 +8,7 @@ export async function GET(request: NextRequest) {
     const limit = parseInt(searchParams.get('limit') || '50');
     const search = searchParams.get('search') || '';
     const enterName = searchParams.get('enterName') || '';
+    const sort = searchParams.get('sort') || 'readDate-desc';
 
     const where: Record<string, unknown> = {};
     
@@ -22,10 +23,21 @@ export async function GET(request: NextRequest) {
     }
 
     const total = await prisma.input.count({ where });
-    
+
+    // تحديد ترتيب الفرز (التواريخ نصوص ISO لذا تُرتب ترتيبًا زمنيًا صحيحًا)
+    let orderBy: Record<string, unknown> = { readDate: 'desc' };
+    if (sort === 'readDate') orderBy = { readDate: 'asc' };
+    else if (sort === 'readDate-desc') orderBy = { readDate: 'desc' };
+    else if (sort === 'accountNo') orderBy = { accountNo: 'asc' };
+    else if (sort === 'accountNo-desc') orderBy = { accountNo: 'desc' };
+    else if (sort === 'read') orderBy = { read: 'asc' };
+    else if (sort === 'read-desc') orderBy = { read: 'desc' };
+    else if (sort === 'enterName') orderBy = { enterName: 'asc' };
+    else if (sort === 'enterName-desc') orderBy = { enterName: 'desc' };
+
     const data = await prisma.input.findMany({
       where,
-      orderBy: { createdAt: 'desc' },
+      orderBy,
       skip: (page - 1) * limit,
       take: limit
     });

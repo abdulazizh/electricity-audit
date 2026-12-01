@@ -148,9 +148,10 @@
   direction: rtl;
 }
 
+/* توسيط محتوى الجداول والأرقام في الاتجاه RTL */
 [dir="rtl"] th,
 [dir="rtl"] td {
-  text-align: start;
+  text-align: center;
 }
 
 /* Print Styles */

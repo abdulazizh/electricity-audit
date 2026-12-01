@@ -26,17 +26,43 @@ const STATUS_BG_COLORS: Record<number, string> = {
   14: '#bfdbfe',
 };
 
+function escapeHtml(value: unknown): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
     const statusCode = searchParams.get('statusCode');
     const search = searchParams.get('search');
+    const decision = searchParams.get('decision');
 
     const where: Record<string, unknown> = {};
     
-    if (statusCode === 'needsReview') {
+    if (decision === 'correct' || statusCode === 'correct') {
+      where.verified = true;
+      // تقرير التثبيت: قراءات تحتاج مراجعة وتم التحقق منها يدويًا فقط
+      if (decision === 'correct') {
+        where.manuallyVerified = true;
+        where.needsReview = true;
+      }
+    } else if (decision === 'incorrect' || statusCode === 'incorrect') {
+      where.verified = false;
+      // تقرير الحذف: قراءات تحتاج مراجعة وتم التحقق منها يدويًا فقط
+      if (decision === 'incorrect') {
+        where.manuallyVerified = true;
+        where.needsReview = true;
+      }
+    } else if (decision === 'undecided' || statusCode === 'undecided') {
+      where.verified = null;
+    } else if (statusCode === 'needsReview') {
       where.needsReview = true;
-    } else if (statusCode) {
+    } else if (statusCode && statusCode !== 'all') {
       where.statusCode = parseInt(statusCode);
     }
     
@@ -50,6 +76,30 @@ export async function GET(request: NextRequest) {
     });
 
     if (records.length === 0) {
+      if (decision === 'correct' || decision === 'incorrect') {
+        const emptyHtml = `<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <title>لا توجد قراءات</title>
+  <style>
+    body { font-family: 'Segoe UI', Tahoma, Arial, sans-serif; display: flex; align-items: center; justify-content: center; height: 100vh; color: #475569; }
+    .box { text-align: center; padding: 30px 40px; border: 2px dashed #cbd5e1; border-radius: 16px; background: #f8fafc; }
+    h1 { font-size: 20px; margin: 0 0 8px; color: #1e293b; }
+    p { margin: 0; font-size: 14px; }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <h1>لا توجد قراءات معتمدة</h1>
+    <p>لم يتم التحقق يدويًا من أي قراءة بعد. عد إلى صفحة التدقيق واضغط ✓ أو ✗ للقراءات التي تحتاج تثبيتًا أو حذفًا.</p>
+  </div>
+</body>
+</html>`;
+        return new NextResponse(emptyHtml, {
+          headers: { 'Content-Type': 'text/html; charset=utf-8' },
+        });
+      }
       return new NextResponse('لا توجد بيانات للطباعة', { status: 400 });
     }
 
@@ -68,13 +118,124 @@ export async function GET(request: NextRequest) {
       day: 'numeric'
     });
 
+    const decisionReport = decision === 'correct' || decision === 'incorrect';
+    const reportTitle = decision === 'correct'
+      ? 'تقرير القراءات الصحيحة المطلوب تثبيتها'
+      : decision === 'incorrect'
+        ? 'تقرير القراءات الخاطئة المطلوب حذفها'
+        : 'تقرير تدقيق قراءات عدادات الكهرباء';
+    const reportSubtitle = decision === 'correct'
+      ? 'قراءات تم التحقق منها يدويًا واعتمادها كصحيحة'
+      : decision === 'incorrect'
+        ? 'قراءات تم التحقق منها يدويًا وتحديدها كخاطئة'
+        : 'نظام التدقيق والمتابعة';
+
+    const statsHtml = decisionReport
+      ? `
+      <div class="stat-item total">
+        <span class="label">عدد القراءات:</span>
+        <span class="value">${stats.total.toLocaleString('ar-SA')}</span>
+      </div>
+      `
+      : `
+      <div class="stat-item total">
+        <span class="label">إجمالي:</span>
+        <span class="value">${stats.total.toLocaleString('ar-SA')}</span>
+      </div>
+      <div class="stat-item accepted">
+        <span class="label">مقبول:</span>
+        <span class="value">${stats.accepted.toLocaleString('ar-SA')}</span>
+      </div>
+      <div class="stat-item high">
+        <span class="label">عالي:</span>
+        <span class="value">${stats.high.toLocaleString('ar-SA')}</span>
+      </div>
+      <div class="stat-item high-rejected">
+        <span class="label">عالي مرفوض:</span>
+        <span class="value">${stats.highRejected.toLocaleString('ar-SA')}</span>
+      </div>
+      <div class="stat-item cycle">
+        <span class="label">دورة:</span>
+        <span class="value">${stats.cycle.toLocaleString('ar-SA')}</span>
+      </div>
+      <div class="stat-item other">
+        <span class="label">أخرى:</span>
+        <span class="value">${stats.other.toLocaleString('ar-SA')}</span>
+      </div>
+      `;
+
+    const tableHeadHtml = decisionReport
+      ? `
+          <th>#</th>
+          <th class="col-account">رقم الحساب</th>
+          <th class="col-curr-read">القراءة</th>
+          <th class="col-curr-date">تاريخ القراءة</th>
+          <th class="col-status">الحالة</th>
+          <th>ملاحظة التحقيق</th>
+      `
+      : `
+          <th>#</th>
+          <th class="col-account">رقم الحساب</th>
+          <th class="col-prev-read">القراءة السابقة</th>
+          <th class="col-prev-date">تاريخ السابقة</th>
+          <th class="col-curr-read">القراءة الحالية</th>
+          <th class="col-curr-date">تاريخ الحالية</th>
+          <th class="col-consum">الاستهلاك</th>
+          <th class="col-days">المدة</th>
+          <th class="col-rate">المعدل</th>
+          <th class="col-rate1">المعدل 1</th>
+          <th class="col-rate2">المعدل 2</th>
+          <th class="col-rate3">المعدل 3</th>
+          <th class="col-employee">الموظف</th>
+          <th class="col-status">الحالة</th>
+      `;
+
+    const tableRowsHtml = records.map((r, idx) => decisionReport
+      ? `
+        <tr>
+          <td class="number">${idx + 1}</td>
+          <td class="account-no">${escapeHtml(r.accountNo)}</td>
+          <td class="number curr-read">${r.currentRead?.toLocaleString() || '-'}</td>
+          <td>${escapeHtml(r.currentDate || '-')}</td>
+          <td>
+            <span class="status-badge" style="background-color: ${STATUS_BG_COLORS[r.statusCode] || '#f3f4f6'}; color: ${STATUS_COLORS[r.statusCode] || '#374151'};">
+              ${escapeHtml(r.statusDesc)}
+            </span>
+          </td>
+          <td>${escapeHtml(r.notes || '-')}</td>
+        </tr>
+        `
+      : `
+        <tr>
+          <td class="number">${idx + 1}</td>
+          <td class="account-no">${r.accountNo}</td>
+          <td class="number prev-read">${r.prevRead?.toLocaleString() || '-'}</td>
+          <td>${r.prevDate || '-'}</td>
+          <td class="number curr-read">${r.currentRead?.toLocaleString() || '-'}</td>
+          <td>${r.currentDate || '-'}</td>
+          <td class="${r.diff && r.diff < 0 ? 'diff-negative number' : 'number'}">${r.diff?.toLocaleString() || '-'}</td>
+          <td class="number">${r.days || '-'}</td>
+          <td class="number daily-rate">${r.dailyRate ? Math.round(r.dailyRate) : '-'}</td>
+          <td class="number rate1">${r.rate1 ? Math.round(r.rate1) : '-'}</td>
+          <td class="number rate2">${r.rate2 ? Math.round(r.rate2) : '-'}</td>
+          <td class="number rate3">${r.rate3 ? Math.round(r.rate3) : '-'}</td>
+          <td>${r.enterName || '-'}</td>
+          <td>
+            <span class="status-badge" style="background-color: ${STATUS_BG_COLORS[r.statusCode] || '#f3f4f6'}; color: ${STATUS_COLORS[r.statusCode] || '#374151'};">
+              ${r.statusDesc}
+            </span>
+          </td>
+        </tr>
+        `
+    ).join('');
+
     const html = `
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>تقرير تدقيق قراءات عدادات الكهرباء</title>
+  <title>${reportTitle}</title>
   <style>
     * {
       margin: 0;
@@ -95,6 +256,19 @@ export async function GET(request: NextRequest) {
       margin: 0;
       padding: 15px;
     }
+    
+    /* تقارير التحقق اليدوي: عرض محدود في منتصف الصفحة */
+    ${decisionReport ? `
+    .container {
+      max-width: 1000px;
+      margin: 0 auto;
+      padding: 20px 15px;
+    }
+    
+    table {
+      text-align: center;
+    }
+    ` : ''}
     
     /* Header - في الوسط */
     .header {
@@ -313,7 +487,7 @@ export async function GET(request: NextRequest) {
       }
       
       @page {
-        size: A3 landscape;
+        size: ${decisionReport ? 'A4 portrait' : 'A3 landscape'};
         margin: 8mm;
       }
       
@@ -332,82 +506,24 @@ export async function GET(request: NextRequest) {
     <!-- Header - في الوسط -->
     <div class="header">
       <div class="logo">⚡</div>
-      <h1>تقرير تدقيق قراءات عدادات الكهرباء</h1>
-      <div class="subtitle">نظام التدقيق والمتابعة</div>
+      <h1>${reportTitle}</h1>
+      <div class="subtitle">${reportSubtitle}</div>
       <div class="date-box">${today}</div>
     </div>
     
     <!-- Stats - في الوسط -->
     <div class="stats-container">
-      <div class="stat-item total">
-        <span class="label">إجمالي:</span>
-        <span class="value">${stats.total.toLocaleString('ar-SA')}</span>
-      </div>
-      <div class="stat-item accepted">
-        <span class="label">مقبول:</span>
-        <span class="value">${stats.accepted.toLocaleString('ar-SA')}</span>
-      </div>
-      <div class="stat-item high">
-        <span class="label">عالي:</span>
-        <span class="value">${stats.high.toLocaleString('ar-SA')}</span>
-      </div>
-      <div class="stat-item high-rejected">
-        <span class="label">عالي مرفوض:</span>
-        <span class="value">${stats.highRejected.toLocaleString('ar-SA')}</span>
-      </div>
-      <div class="stat-item cycle">
-        <span class="label">دورة:</span>
-        <span class="value">${stats.cycle.toLocaleString('ar-SA')}</span>
-      </div>
-      <div class="stat-item other">
-        <span class="label">أخرى:</span>
-        <span class="value">${stats.other.toLocaleString('ar-SA')}</span>
-      </div>
+      ${statsHtml}
     </div>
     
     <!-- Table -->
     <table>
       <thead>
-        <tr>
-          <th>#</th>
-          <th class="col-account">رقم الحساب</th>
-          <th class="col-prev-read">القراءة السابقة</th>
-          <th class="col-prev-date">تاريخ السابقة</th>
-          <th class="col-curr-read">القراءة الحالية</th>
-          <th class="col-curr-date">تاريخ الحالية</th>
-          <th class="col-consum">الاستهلاك</th>
-          <th class="col-days">المدة</th>
-          <th class="col-rate">المعدل</th>
-          <th class="col-rate1">المعدل 1</th>
-          <th class="col-rate2">المعدل 2</th>
-          <th class="col-rate3">المعدل 3</th>
-          <th class="col-employee">الموظف</th>
-          <th class="col-status">الحالة</th>
+        <tr>${tableHeadHtml}
         </tr>
       </thead>
       <tbody>
-        ${records.map((r, idx) => `
-        <tr>
-          <td class="number">${idx + 1}</td>
-          <td class="account-no">${r.accountNo}</td>
-          <td class="number prev-read">${r.prevRead?.toLocaleString() || '-'}</td>
-          <td>${r.prevDate || '-'}</td>
-          <td class="number curr-read">${r.currentRead?.toLocaleString() || '-'}</td>
-          <td>${r.currentDate || '-'}</td>
-          <td class="${r.diff && r.diff < 0 ? 'diff-negative number' : 'number'}">${r.diff?.toLocaleString() || '-'}</td>
-          <td class="number">${r.days || '-'}</td>
-          <td class="number daily-rate">${r.dailyRate ? Math.round(r.dailyRate) : '-'}</td>
-          <td class="number rate1">${r.rate1 ? Math.round(r.rate1) : '-'}</td>
-          <td class="number rate2">${r.rate2 ? Math.round(r.rate2) : '-'}</td>
-          <td class="number rate3">${r.rate3 ? Math.round(r.rate3) : '-'}</td>
-          <td>${r.enterName || '-'}</td>
-          <td>
-            <span class="status-badge" style="background-color: ${STATUS_BG_COLORS[r.statusCode] || '#f3f4f6'}; color: ${STATUS_COLORS[r.statusCode] || '#374151'};">
-              ${r.statusDesc}
-            </span>
-          </td>
-        </tr>
-        `).join('')}
+        ${tableRowsHtml}
       </tbody>
     </table>
     
